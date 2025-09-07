@@ -1,0 +1,474 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, doc, onSnapshot, collection, query, addDoc, serverTimestamp, getDoc } from 'firebase/firestore';
+
+// DO NOT MODIFY OR DELETE THESE GLOBAL VARIABLES.
+// They are provided by the canvas environment.
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+const __initial_auth_token = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+
+// Helper function to get the currency symbol
+const getCurrencySymbol = (currency) => {
+    switch (currency) {
+        case 'UGX': return 'UGX';
+        case 'USD': return '$';
+        default: return 'KES';
+    }
+};
+
+// Component for the main dashboard screen
+const Dashboard = ({ user, userData, setView }) => {
+    return (
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 flex flex-col items-center">
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <div className="flex justify-between items-center mb-4">
+                    <h2 className="text-2xl font-bold text-gray-800">Hi, {userData?.name || 'User'}!</h2>
+                    <div className="flex items-center space-x-2">
+                        <span className="text-sm text-gray-500">User ID:</span>
+                        <span className="text-sm font-mono text-gray-700">{user.uid}</span>
+                    </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="bg-gray-50 p-4 rounded-lg shadow-sm">
+                        <h3 className="text-sm font-semibold text-gray-600 mb-1">Credit Score</h3>
+                        <p className="text-3xl font-bold text-gray-900">{userData?.creditScore || 'N/A'}</p>
+                    </div>
+                    <div className="bg-gray-50 p-4 rounded-lg shadow-sm">
+                        <h3 className="text-sm font-semibold text-gray-600 mb-1">Available Credit</h3>
+                        <p className="text-3xl font-bold text-gray-900">{getCurrencySymbol(userData?.currency)} {userData?.availableCredit?.toFixed(2) || '0.00'}</p>
+                    </div>
+                </div>
+            </div>
+
+            <div className="w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <button
+                    onClick={() => setView('requestLoan')}
+                    className="w-full bg-green-500 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:bg-green-600 transition-colors duration-300 transform hover:scale-105"
+                >
+                    Request a Fuel Loan
+                </button>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <div className="flex justify-between items-center mb-4">
+                    <h3 className="text-xl font-bold text-gray-800">Recent Activity</h3>
+                    <button 
+                        onClick={() => setView('loanHistory')} 
+                        className="text-sm text-green-600 hover:text-green-700 font-medium transition-colors"
+                    >
+                        See All
+                    </button>
+                </div>
+                <div className="space-y-4">
+                    {userData?.recentLoans?.slice(0, 3).length > 0 ? (
+                        userData.recentLoans.map((loan, index) => (
+                            <div key={index} className="bg-gray-100 p-4 rounded-lg">
+                                <div className="flex justify-between items-center mb-1">
+                                    <span className="font-semibold text-gray-700">Loan #{loan.id.slice(0, 8)}</span>
+                                    <span className={`text-sm font-medium ${loan.status === 'Paid' ? 'text-green-600' : 'text-yellow-600'}`}>
+                                        {loan.status}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between items-center text-gray-500">
+                                    <span className="text-sm">Amount: {getCurrencySymbol(loan.currency)} {loan.amount.toFixed(2)}</span>
+                                    <span className="text-sm">Due: {loan.dueDate}</span>
+                                </div>
+                            </div>
+                        ))
+                    ) : (
+                        <p className="text-gray-500 text-center">No recent loan activity.</p>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// Component for the request loan screen
+const RequestLoan = ({ setView, handleRequestLoan, userData }) => {
+    const [amount, setAmount] = useState(100);
+    const [currency, setCurrency] = useState('KES');
+    const [loading, setLoading] = useState(false);
+
+    const loanOptions = {
+        'KES': [100, 200, 500, 1000],
+        'UGX': [5000, 10000, 20000, 50000],
+        'USD': [1, 2, 5, 10]
+    };
+
+    const handleSubmit = async () => {
+        setLoading(true);
+        await handleRequestLoan(amount, currency);
+        setLoading(false);
+    };
+
+    return (
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 flex flex-col items-center">
+            <div className="w-full max-w-sm sm:max-w-md lg:max-w-xl flex items-center mb-4">
+                <button onClick={() => setView('dashboard')} className="p-2 rounded-full text-gray-600 hover:bg-gray-200 transition-colors">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                    </svg>
+                </button>
+                <h2 className="flex-grow text-center text-2xl font-bold text-gray-800">Request Loan</h2>
+            </div>
+            
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl text-center">
+                <p className="text-lg text-gray-600 mb-2">Available Credit: <span className="font-bold text-green-600">{getCurrencySymbol(userData?.currency)} {userData?.availableCredit?.toFixed(2) || '0.00'}</span></p>
+                
+                <h3 className="text-lg font-semibold text-gray-800 mt-4 mb-2">Select Currency</h3>
+                <div className="mb-4">
+                    <select
+                        value={currency}
+                        onChange={(e) => {
+                            setCurrency(e.target.value);
+                            setAmount(loanOptions[e.target.value][0]);
+                        }}
+                        className="w-full px-4 py-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:ring-2 focus:ring-green-500 text-center text-lg"
+                    >
+                        <option value="KES">KES (Kenyan Shilling)</option>
+                        <option value="UGX">UGX (Ugandan Shilling)</option>
+                        <option value="USD">USD (US Dollar)</option>
+                    </select>
+                </div>
+
+                <h3 className="text-lg font-semibold text-gray-800 mt-4 mb-2">Select Loan Amount</h3>
+                <div className="flex flex-wrap justify-center gap-2 mb-6">
+                    {loanOptions[currency]?.map(option => (
+                        <button 
+                            key={option}
+                            onClick={() => setAmount(option)}
+                            className={`p-3 rounded-lg font-semibold transition-colors duration-200 ${amount === option ? 'bg-green-500 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}
+                        >
+                            {getCurrencySymbol(currency)} {option}
+                        </button>
+                    ))}
+                </div>
+                <div className="mb-6">
+                    <label className="block text-gray-700 font-semibold mb-2" htmlFor="amount">Or Enter Custom Amount:</label>
+                    <input
+                        id="amount"
+                        type="number"
+                        value={amount}
+                        onChange={(e) => setAmount(Number(e.target.value))}
+                        min="1"
+                        max={userData?.availableCredit || 1000}
+                        className="w-full px-4 py-3 rounded-lg border-2 border-gray-300 focus:outline-none focus:ring-2 focus:ring-green-500 text-center text-lg"
+                    />
+                </div>
+                <button
+                    onClick={handleSubmit}
+                    disabled={loading || amount <= 0 || amount > userData?.availableCredit}
+                    className="w-full bg-green-500 text-white font-bold py-4 px-6 rounded-xl shadow-lg hover:bg-green-600 transition-colors duration-300 transform hover:scale-105 disabled:bg-gray-400 disabled:transform-none"
+                >
+                    {loading ? 'Processing...' : 'Request Loan'}
+                </button>
+            </div>
+        </div>
+    );
+};
+
+// Component for the loan confirmation screen
+const LoanConfirmation = ({ setView, loanDetails }) => {
+    return (
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 flex flex-col items-center text-center">
+            <div className="w-full max-w-sm sm:max-w-md lg:max-w-xl flex items-center justify-center mb-4">
+                <h2 className="text-2xl font-bold text-gray-800">Loan Confirmed</h2>
+            </div>
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 text-green-500 mx-auto mb-4" viewBox="0 0 20 20" fill="currentColor">
+                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
+                </svg>
+                <h3 className="text-xl font-bold text-gray-800 mb-2">Success! Your loan has been approved.</h3>
+                <p className="text-gray-600 mb-4">The funds have been sent to your mobile money account.</p>
+                <div className="space-y-2 text-left">
+                    <p className="text-gray-700"><strong>Amount:</strong> {getCurrencySymbol(loanDetails.currency)} {loanDetails.amount.toFixed(2)}</p>
+                    <p className="text-gray-700"><strong>Due Date:</strong> {loanDetails.dueDate}</p>
+                    <p className="text-gray-700"><strong>Transaction ID:</strong> {loanDetails.id.slice(0, 12)}...</p>
+                </div>
+            </div>
+            <button
+                onClick={() => setView('dashboard')}
+                className="w-full max-w-sm sm:max-w-md lg:max-w-xl bg-green-500 text-white font-bold py-3 px-6 rounded-xl shadow-lg hover:bg-green-600 transition-colors duration-300"
+            >
+                Back to Dashboard
+            </button>
+        </div>
+    );
+};
+
+// Component for the loan history screen
+const LoanHistory = ({ setView, userData }) => {
+    return (
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 flex flex-col items-center">
+            <div className="w-full max-w-sm sm:max-w-md lg:max-w-xl flex items-center mb-4">
+                <button onClick={() => setView('dashboard')} className="p-2 rounded-full text-gray-600 hover:bg-gray-200 transition-colors">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                    </svg>
+                </button>
+                <h2 className="flex-grow text-center text-2xl font-bold text-gray-800">Loan History</h2>
+            </div>
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <h3 className="text-xl font-bold text-gray-800 mb-4">All Loans</h3>
+                <div className="space-y-4">
+                    {userData?.recentLoans?.length > 0 ? (
+                        userData.recentLoans.map((loan, index) => (
+                            <div key={index} className="bg-gray-100 p-4 rounded-lg">
+                                <div className="flex justify-between items-center mb-1">
+                                    <span className="font-semibold text-gray-700">Loan #{loan.id.slice(0, 8)}</span>
+                                    <span className={`text-sm font-medium ${loan.status === 'Paid' ? 'text-green-600' : 'text-yellow-600'}`}>
+                                        {loan.status}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between items-center text-gray-500">
+                                    <span className="text-sm">Amount: {getCurrencySymbol(loan.currency)} {loan.amount.toFixed(2)}</span>
+                                    <span className="text-sm">Due: {loan.dueDate}</span>
+                                </div>
+                            </div>
+                        ))
+                    ) : (
+                        <p className="text-gray-500 text-center">No loan history available.</p>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// Component for the financial literacy and profile screen
+const FinancialHub = ({ setView, userData }) => {
+    // Calculate total loans and total repaid from userData.recentLoans
+    const totalLoans = userData?.recentLoans?.length || 0;
+    const totalRepaid = userData?.recentLoans
+        ?.filter(loan => loan.status === 'Paid')
+        .reduce((sum, loan) => sum + loan.amount, 0) || 0;
+
+    return (
+        <div className="p-4 sm:p-6 lg:p-8 space-y-6 flex flex-col items-center">
+            <div className="w-full max-w-sm sm:max-w-md lg:max-w-xl flex items-center mb-4">
+                <button onClick={() => setView('dashboard')} className="p-2 rounded-full text-gray-600 hover:bg-gray-200 transition-colors">
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                    </svg>
+                </button>
+                <h2 className="flex-grow text-center text-2xl font-bold text-gray-800">Financial Hub</h2>
+            </div>
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <h3 className="text-xl font-bold text-gray-800 mb-4">Your Financial Summary</h3>
+                <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-gray-50 p-4 rounded-lg shadow-sm">
+                        <p className="text-sm text-gray-600 mb-1">Total Loans Taken</p>
+                        <p className="text-2xl font-bold text-gray-900">{totalLoans}</p>
+                    </div>
+                    <div className="bg-gray-50 p-4 rounded-lg shadow-sm">
+                        <p className="text-sm text-gray-600 mb-1">Total Repaid</p>
+                        <p className="text-2xl font-bold text-gray-900">{getCurrencySymbol(userData?.currency)} {totalRepaid.toFixed(2)}</p>
+                    </div>
+                </div>
+            </div>
+            <div className="bg-white rounded-xl shadow-lg p-6 w-full max-w-sm sm:max-w-md lg:max-w-xl">
+                <h3 className="text-xl font-bold text-gray-800 mb-4">Tips for a Healthier Financial Life</h3>
+                <ul className="list-disc list-inside space-y-2 text-gray-700">
+                    <li>Tip #1: Always pay your loans on time to improve your credit score.</li>
+                    <li>Tip #2: Track your daily fuel expenses to better manage your budget.</li>
+                    <li>Tip #3: Set aside a small portion of your daily earnings for savings.</li>
+                </ul>
+            </div>
+        </div>
+    );
+};
+
+const App = () => {
+    const [user, setUser] = useState(null);
+    const [userData, setUserData] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState(null);
+    const [view, setView] = useState('dashboard');
+    const [loanDetails, setLoanDetails] = useState(null);
+
+    // This is a dynamic path based on the user's authentication and app context
+    const getProfileDocPath = (uid) => `artifacts/${appId}/users/${uid}/profile/data`;
+    const getLoansCollectionPath = (uid) => `artifacts/${appId}/users/${uid}/loans`;
+
+    // 1. Handle initial authentication state and set up the listener
+    useEffect(() => {
+        const signIn = async () => {
+            try {
+                if (__initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (e) {
+                setError("Firebase authentication failed. Check your Firebase config and rules.");
+                console.error("Firebase auth error:", e);
+            }
+        };
+
+        signIn();
+
+        const unsubscribe = auth.onAuthStateChanged(async (currentUser) => {
+            if (currentUser) {
+                setUser(currentUser);
+            } else {
+                setUser(null);
+            }
+            setLoading(false); // Authentication state is ready
+        });
+
+        return () => unsubscribe();
+    }, []);
+
+    // 2. Handle data fetching from Firestore after user is authenticated
+    useEffect(() => {
+        if (!user) {
+            // No user, reset data and return
+            setUserData(null);
+            return;
+        }
+
+        const userProfileRef = doc(db, getProfileDocPath(user.uid));
+        const loansRef = collection(db, getLoansCollectionPath(user.uid));
+        
+        // Listen for real-time changes to the user's profile data
+        const unsubscribeProfile = onSnapshot(userProfileRef, (docSnap) => {
+            if (docSnap.exists()) {
+                const data = docSnap.data();
+                setUserData(prev => ({ ...prev, ...data }));
+            } else {
+                // Initialize default user data if profile doesn't exist
+                const defaultUserData = {
+                    name: 'Anonymous',
+                    creditScore: 750,
+                    availableCredit: 2500.00,
+                    currency: 'KES',
+                    recentLoans: []
+                };
+                setUserData(defaultUserData);
+                console.log("No user profile data found. Using default.");
+            }
+        });
+
+        // Listen for real-time changes to the user's loans
+        const unsubscribeLoans = onSnapshot(loansRef, (snapshot) => {
+            const loans = [];
+            snapshot.forEach(doc => {
+                loans.push({ id: doc.id, ...doc.data() });
+            });
+            // Sort loans by creation date to show recent first
+            loans.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+            setUserData(prev => ({
+                ...prev,
+                recentLoans: loans
+            }));
+        });
+
+        // Clean up listeners on component unmount
+        return () => {
+            unsubscribeProfile();
+            unsubscribeLoans();
+        };
+    }, [user, db, appId]);
+
+    const handleRequestLoan = async (amount, currency) => {
+        if (!user || !userData) {
+            console.error("User not authenticated or data not loaded.");
+            return;
+        }
+
+        const dueDate = new Date();
+        dueDate.setDate(dueDate.getDate() + 7); // Due in 7 days
+
+        try {
+            const docRef = await addDoc(collection(db, getLoansCollectionPath(user.uid)), {
+                amount: amount,
+                currency: currency,
+                status: 'Pending',
+                createdAt: serverTimestamp(),
+                dueDate: dueDate.toISOString().slice(0, 10), // YYYY-MM-DD
+            });
+            console.log("Loan request added successfully with ID: ", docRef.id);
+            setLoanDetails({ id: docRef.id, amount: amount, currency: currency, dueDate: dueDate.toISOString().slice(0, 10) });
+            setView('loanConfirmation');
+
+            // In a real app, this would trigger a payment process.
+        } catch (e) {
+            console.error("Error adding loan request: ", e);
+        }
+    };
+
+    if (loading) {
+        return (
+            <div className="flex justify-center items-center min-h-screen bg-gray-100">
+                <div className="text-xl font-semibold text-gray-700">Loading...</div>
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div className="flex justify-center items-center min-h-screen bg-red-100">
+                <div className="p-4 rounded-lg bg-red-500 text-white">{error}</div>
+            </div>
+        );
+    }
+
+    const renderView = () => {
+        switch (view) {
+            case 'requestLoan':
+                return <RequestLoan setView={setView} handleRequestLoan={handleRequestLoan} userData={userData} />;
+            case 'loanConfirmation':
+                return <LoanConfirmation setView={setView} loanDetails={loanDetails} />;
+            case 'loanHistory':
+                return <LoanHistory setView={setView} userData={userData} />;
+            case 'financialHub':
+                return <FinancialHub setView={setView} userData={userData} />;
+            default:
+                return <Dashboard user={user} userData={userData} setView={setView} />;
+        }
+    };
+
+    return (
+        <div className="min-h-screen bg-gray-100 font-sans">
+            <style>{`
+                body {
+                    margin: 0;
+                    font-family: 'Inter', sans-serif;
+                }
+            `}</style>
+            <div className="p-4 sm:p-6 lg:p-8 bg-white shadow-md flex justify-between items-center">
+                <div className="flex-grow">
+                    <h1 className="text-3xl sm:text-4xl font-extrabold text-green-600 tracking-tight">Monocrone</h1>
+                    <p className="text-gray-500 mt-1">Your partner in fuel finance.</p>
+                </div>
+                <button
+                    onClick={() => setView('financialHub')}
+                    className="bg-gray-200 text-gray-700 p-2 rounded-full hover:bg-gray-300 transition-colors"
+                    title="Financial Hub"
+                >
+                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm-8.25-1.25a.75.75 0 010 1.5H3.75a.75.75 0 010-1.5zM12 1.5a.75.75 0 01.75.75V3a.75.75 0 01-1.5 0V2.25A.75.75 0 0112 1.5zm8.25 5.25a.75.75 0 010 1.5H20.25a.75.75 0 010-1.5zM18.196 2.304a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5a.75.75 0 01.75-.75zM5.804 2.304a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5a.75.75 0 01.75-.75zM19.5 12a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5a.75.75 0 01.75.75zM2.25 12a.75.75 0 01.75.75h1.5a.75.75 0 010-1.5H3a.75.75 0 01-.75.75zm13.196 11.196a.75.75 0 01-.75-.75v-1.5a.75.75 0 011.5 0v1.5a.75.75 0 01-.75.75zM8.804 23.196a.75.75 0 01-.75-.75v-1.5a.75.75 0 011.5 0v1.5a.75.75 0 01-.75.75zM12 22.5a.75.75 0 01-.75-.75v-1.5a.75.75 0 011.5 0v1.5a.75.75 0 01-.75.75zM5.804 21.696a.75.75 0 01-.75-.75v-1.5a.75.75 0 011.5 0v1.5a.75.75 0 01-.75.75z" />
+                    </svg>
+                </button>
+            </div>
+            {user ? (
+                renderView()
+            ) : (
+                <div className="flex justify-center items-center min-h-screen bg-gray-100">
+                    <div className="text-xl font-semibold text-gray-700">Please sign in to view the app.</div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default App;
+
